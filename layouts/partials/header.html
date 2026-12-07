@@ -5,7 +5,7 @@
 	<meta name="description" content="{{ $desc }}">
 	{{- with .Site.Params.metakeys }}<meta name="keywords" content="{{ . }}">{{ end }}
 	{{ hugo.Generator }}
-	<title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }} | {{ .Site.Title }}{{ end }}</title>
+	<title>{{ if .IsHome }}{{ with .Site.Params.tagline }}{{ . }} | {{ end }}{{ .Site.Title }}{{ else }}{{ .Title }} | {{ .Site.Title }}{{ end }}</title>
 	<meta property="og:title" content="{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }}{{ end }}">
 	<meta property="og:description" content="{{ $desc }}">
 	<meta property="og:type" content="{{ if .IsPage }}article{{ else }}website{{ end }}">

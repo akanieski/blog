@@ -1,6 +1,6 @@
 <header class="site">
   <div class="wrap bar">
-    <a class="brand" href="{{ "/" | relURL }}"><img class="avatar" src="{{ .Site.Params.hero.img | relURL }}" alt="" width="32" height="32"><span>{{ .Site.Title }}</span></a>
+    <a class="brand" href="{{ "/" | relURL }}"><img class="avatar" src="{{ .Site.Params.hero.img | relURL }}" alt="" width="32" height="32"><span>{{ .Site.Params.tagline | default .Site.Title }}</span></a>
     <nav class="nav" aria-label="Main">
       <a href="{{ "/" | relURL }}"{{ if .IsHome }} class="on"{{ end }}>Home</a>
       <a href="{{ "post/" | relURL }}"{{ if and (eq .Section "post") (not .IsHome) }} class="on"{{ end }}>Blog</a>
