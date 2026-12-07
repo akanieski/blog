@@ -50,11 +50,11 @@ The queue absorbs a burst. It does not remove the need to plan for how long that
 
 ## Getting started
 
-The example follows the repository's [Entra-enabled implementation](https://github.com/akanieski/ai-batch-image-api/tree/c4263a7e729e4e48298beacbf841eea831d4906f). Use that version rather than the earlier shared-key example.
+The example follows the repository's [Entra-enabled implementation](https://github.com/akanieski/ai-batch-image-api/tree/f3a007b32ab474567dff36975d89517320030a91). Use that version rather than the earlier shared-key example.
 
 The API routes jobs through configured model aliases. The reference configuration includes `flash` for the MAI image provider and `sunburst` for the GPT image provider. The caller chooses an alias; the worker handles the endpoint and request format for that deployment.
 
-If you already have Foundry models, the [configuration and Bicep templates](https://github.com/akanieski/ai-batch-image-api/tree/c4263a7e729e4e48298beacbf841eea831d4906f/infra) show how the aliases map to providers and deployment names. The supplied deployment script provisions a complete reference environment, including model deployments. Adapt that wiring if you want to reuse existing resources rather than create another set.
+If you already have Foundry models, the [configuration and Bicep templates](https://github.com/akanieski/ai-batch-image-api/tree/f3a007b32ab474567dff36975d89517320030a91/infra) show how the aliases map to providers and deployment names. The supplied deployment script provisions a complete reference environment, including model deployments. Adapt that wiring if you want to reuse existing resources rather than create another set.
 
 For the reference deployment you will need Azure CLI 2.60 or later, PowerShell 7 or later, resource deployment and role-assignment permissions, and model access and quota in your chosen region.
 
@@ -84,7 +84,7 @@ The reference configuration uses `swedencentral`. Check [current model and regio
 
 The API and worker use managed identities for Storage access, and the worker uses its managed identity to call Foundry. The templates disable Storage shared-key authentication and Foundry local-key authentication.
 
-The REST API uses **Microsoft Entra access tokens**, not a shared API key. Configure a single-tenant API registration with v2 access tokens, the delegated `Batch.Access` scope, and the `Batch.Submit` application role. The repository's [Entra configuration helper](https://github.com/akanieski/ai-batch-image-api/blob/c4263a7e729e4e48298beacbf841eea831d4906f/infra/configure-entra.ps1) and [deployment instructions](https://github.com/akanieski/ai-batch-image-api/blob/c4263a7e729e4e48298beacbf841eea831d4906f/README.md#entra-authorization-and-migration) cover that setup; the placeholders above are its resulting tenant, API client ID, and permitted user object IDs.
+The REST API uses **Microsoft Entra access tokens**, not a shared API key. Configure a single-tenant API registration with v2 access tokens, the delegated `Batch.Access` scope, and the `Batch.Submit` application role. The repository's [Entra configuration helper](https://github.com/akanieski/ai-batch-image-api/blob/f3a007b32ab474567dff36975d89517320030a91/infra/configure-entra.ps1) and [deployment instructions](https://github.com/akanieski/ai-batch-image-api/blob/f3a007b32ab474567dff36975d89517320030a91/README.md#entra-authorization-and-migration) cover that setup; the placeholders above are its resulting tenant, API client ID, and permitted user object IDs.
 
 Local user calls require both `Batch.Access` and an explicitly allowed user ID. Workload calls require an app-only token with the `Batch.Submit` role assigned to the caller's managed identity. This is an Entra application-role assignment, not a Storage or Azure resource RBAC assignment. Grant the appropriate delegated permission/consent to your local development client as well.
 
@@ -490,4 +490,4 @@ With a small API, durable storage, and queue-driven workers, we can submit image
 
 The application no longer needs to keep a request open while an image is generated. It needs a durable place to accept the result, a way to correlate it with the original request, and sensible handling for the cases where delivery happens more than once.
 
-You can find the implementation, deployment templates, and configuration details in the [project repository](https://github.com/akanieski/ai-batch-image-api/tree/c4263a7e729e4e48298beacbf841eea831d4906f).
+You can find the implementation, deployment templates, and configuration details in the [project repository](https://github.com/akanieski/ai-batch-image-api/tree/f3a007b32ab474567dff36975d89517320030a91).
