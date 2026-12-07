@@ -124,7 +124,15 @@ t=<unix-timestamp>,v1=<HMAC-SHA256 hex digest>
 
 The signed message is the timestamp, a period, and the **exact raw request body**. Do not parse and reserialize the JSON before checking the signature.
 
-Below is a small FastAPI receiver. It verifies the signature and timestamp, then stores the callback in a SQLite inbox before acknowledging it. The `(batch_id, item_id)` primary key makes repeated deliveries a no-op for this storage step.
+The batch service already persists job and callback status in Azure Storage. The receiver needs durable storage too; a database file inside its container would not survive replacement of that container.
+
+For this example, use standard **Azure Table Storage for a small inbox record and Blob storage for the full callback body**. The success body contains a base64 image, which can easily exceed Table Storage's 64 KiB property and 1 MiB entity limits. Only metadata and a blob reference belong in the table.
+
+A standard general-purpose v2 storage account is a cost-conscious fit here: storage and transactions are billed without keeping a database server running. Reuse an existing suitable account, including the batch solution's account if its security and retention policies fit. This is not a claim that it is the cheapest option for every workload.
+
+Before starting the receiver, provision a private blob container named `image-callbacks` and a table named `imagecallbacks`. These are receiver resources, separate from the service's existing containers and job table. Give the receiver's managed identity **Storage Blob Data Contributor** on the container and **Storage Table Data Contributor** on the table (or the account where appropriately scoped). Creating resources and assigning these roles requires deployment permissions beyond the receiver's runtime access.
+
+Below is a small FastAPI receiver. It verifies the signature and timestamp, saves the body as an immutable blob, and then atomically inserts the inbox record. The `(batch_id, item_id)` key deduplicates delivery across replicas and restarts.
 
 Save this as `receiver.py`:
 
@@ -132,30 +140,45 @@ Save this as `receiver.py`:
 import hashlib
 import hmac
 import os
-import sqlite3
+import re
 import time
-from contextlib import closing
+from contextlib import asynccontextmanager
 
+from azure.core.exceptions import ResourceExistsError
+from azure.data.tables.aio import TableClient
+from azure.identity.aio import DefaultAzureCredential
+from azure.storage.blob import ContentSettings
+from azure.storage.blob.aio import BlobServiceClient
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 
-app = FastAPI()
 secret = os.environ["IMAGE_CALLBACK_SECRET"].encode("utf-8")
 if not secret:
     raise RuntimeError("IMAGE_CALLBACK_SECRET must not be empty")
-database = os.environ.get("CALLBACK_DB", "image-callbacks.sqlite3")
+account = os.environ["CALLBACK_STORAGE_ACCOUNT"]
+container = os.environ.get("CALLBACK_CONTAINER", "image-callbacks")
+table_name = os.environ.get("CALLBACK_TABLE", "imagecallbacks")
 
-with closing(sqlite3.connect(database)) as db:
-    db.execute("""
-        CREATE TABLE IF NOT EXISTS callbacks (
-            batch_id TEXT NOT NULL,
-            item_id TEXT NOT NULL,
-            custom_id TEXT,
-            status TEXT NOT NULL,
-            payload BLOB NOT NULL,
-            PRIMARY KEY (batch_id, item_id)
-        )
-    """)
-    db.commit()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    async with (
+        DefaultAzureCredential(
+            managed_identity_client_id=os.environ.get("AZURE_CLIENT_ID")
+        ) as credential,
+        BlobServiceClient(
+            f"https://{account}.blob.core.windows.net", credential=credential
+        ) as blobs,
+        TableClient(
+            f"https://{account}.table.core.windows.net",
+            table_name=table_name, credential=credential,
+        ) as table,
+    ):
+        app.state.blobs = blobs
+        app.state.table = table
+        yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 
 def verify_signature(signature: str, raw: bytes) -> None:
@@ -194,33 +217,67 @@ async def receive_image(
     verify_signature(x_signature, raw)
     if x_image_status not in {"succeeded", "failed"}:
         raise HTTPException(400, "Invalid image status")
+    if not re.fullmatch(r"[0-9a-f]{32}", x_batch_id):
+        raise HTTPException(400, "Invalid batch ID")
+    if not re.fullmatch(r"[0-9]{4}", x_item_id):
+        raise HTTPException(400, "Invalid item ID")
+    if x_custom_id is not None and len(x_custom_id) > 200:
+        raise HTTPException(400, "Invalid custom ID")
 
-    with closing(sqlite3.connect(database)) as db:
-        db.execute(
-            """INSERT INTO callbacks
-               (batch_id, item_id, custom_id, status, payload)
-               VALUES (?, ?, ?, ?, ?)
-               ON CONFLICT(batch_id, item_id) DO NOTHING""",
-            (x_batch_id, x_item_id, x_custom_id, x_image_status, raw),
+    digest = hashlib.sha256(raw).hexdigest()
+    name = f"{x_batch_id}/{x_item_id}/{digest}.json"
+    blob = request.app.state.blobs.get_blob_client(container, name)
+    try:
+        await blob.upload_blob(
+            raw, overwrite=False,
+            content_settings=ContentSettings(content_type="application/json"),
         )
-        db.commit()
+    except ResourceExistsError:
+        pass  # The identical, content-addressed body is already durable.
+
+    entity = {
+        "PartitionKey": x_batch_id,
+        "RowKey": x_item_id,
+        "CustomId": x_custom_id or "",
+        "Status": x_image_status,
+        "PayloadSha256": digest,
+        "PayloadBlob": name,
+    }
+    table = request.app.state.table
+    try:
+        await table.create_entity(entity=entity)
+    except ResourceExistsError:
+        existing = await table.get_entity(x_batch_id, x_item_id)
+        if any(existing[key] != entity[key] for key in entity):
+            raise HTTPException(409, "Conflicting callback for this item")
     return Response(status_code=204)
 ```
 
 Install the receiver dependencies and start it with:
 
 ```powershell
-python -m pip install fastapi uvicorn httpx
+python -m pip install fastapi uvicorn httpx aiohttp azure-identity azure-data-tables azure-storage-blob
+$env:CALLBACK_STORAGE_ACCOUNT = "<storage-account-name>"
+$env:CALLBACK_CONTAINER = "image-callbacks"
+$env:CALLBACK_TABLE = "imagecallbacks"
+# For a user-assigned managed identity in Azure:
+# $env:AZURE_CLIENT_ID = "<receiver-managed-identity-client-id>"
 python -m uvicorn receiver:app --host 127.0.0.1 --port 8000
 ```
 
-The local address is useful for development, but the deployed worker cannot call your workstation's localhost. Host the receiver behind a reachable HTTPS endpoint, and persist the inbox on durable storage. A local SQLite file is a simple single-instance demonstration, not a shared database for several receiver replicas.
+Set `IMAGE_CALLBACK_SECRET` to the same secret used by the sender, through your receiver's secret configuration. Locally, `az login` supplies credentials; that identity needs the same Storage data roles. In Azure, enable the receiver's managed identity and configure `AZURE_CLIENT_ID` if using a user-assigned identity. No storage connection string or account key is needed.
+
+The local address is useful for development, but the deployed worker cannot call your workstation's localhost. Host the receiver behind a reachable HTTPS endpoint. Its inbox now survives container recycle and scale-to-zero because both the body and record live in Azure Storage, not the container filesystem.
+
+The ordering matters. The receiver returns `204` only after the blob and Table record are durable. A crash or failed Table write after uploading the blob leaves an unindexed body; retrying safely reuses that blob and retries the insert. Concurrent duplicate deliveries converge on the same immutable blob and a single Table record. A conflicting body or metadata for an existing item returns `409` rather than silently replacing it. Unexpected Storage errors remain failures so the sender can retry; an existing blob alone never counts as completed receipt.
+
+This is not a cross-service transaction. Keep inbox blobs immutable, and retain them at least as long as their Table records and downstream processing require. Coordinate cleanup of both, including orphan blobs from failed or conflicting deliveries. Reusing the batch account does not automatically give this new container a suitable lifecycle policy.
 
 The five-minute timestamp window is a receiver policy to limit replay; keep its clock synchronized. Each delivery attempt gets a fresh signature. The inbox key handles duplicate deliveries within that window.
 
 **One important limitation:** the current signature covers the timestamp and body, not the correlation headers. Do not treat those headers as independently authenticated routing instructions. Keep the receiver private to trusted senders where possible, validate correlation against expected work, and extend the signed contract if your trust model requires cryptographically bound identifiers.
 
-After acceptance, a separate application task can read the stored JSON, decode `data[0].b64_json` for successful images, or handle `error` for failures. Keeping that work outside the HTTP handler lets the endpoint acknowledge promptly. For downstream business actions, use an inbox/outbox or another idempotent processing strategy; deduplicating receipt alone does not make every later action exactly once.
+After acceptance, a separate application task can discover inbox records in the table, download their `PayloadBlob` from the configured container, and decode `data[0].b64_json` for successful images or handle `error` for failures. Keeping that work outside the HTTP handler lets the endpoint acknowledge promptly. For downstream business actions, use an inbox/outbox or another idempotent processing strategy; deduplicating receipt alone does not make every later action exactly once.
 
 ## Submitting a batch
 
