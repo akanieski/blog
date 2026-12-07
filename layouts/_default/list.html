@@ -1,23 +1,17 @@
-{{define "main"}}
-<section class="container mt-3">
-    <div class="mt-5 col-lg-12">
-        <h2 class="text-left">{{.Title}}</h2>
-        {{if eq .Kind "taxonomyTerm"}}
-            {{range $key, $value := .Data.Terms.Alphabetical}}
-                <span class='badge badge-dark'><a class='text-white' href='{{ "tags/" | absURL }}{{ $value.Name | lower }}'>{{ $value.Name }} ({{.Count }})</a></span>
-            {{end}}
-        {{else}}
-                    {{range .Pages}}
-                    <ul>
-                        <li>
-                            <a href="{{.Permalink}}">{{ .Title }}</a><br>
-                            {{if eq .Section "post"}}
-                                <small class="text-secondary">{{.PublishDate.Format "January 2, 2006"}} | {{.ReadingTime}} minute read</small>
-                            {{end}}
-                        </li>
-                    </ul>
-                    {{end}}
-            </div>
-    {{end }}
+{{ define "main" }}
+<section class="intro">
+  <h1>{{ if eq .Kind "term" }}<span>#</span>{{ end }}{{ .Title }}</h1>
+  {{ if eq .Kind "taxonomy" }}<p class="lede">Browse posts by topic.</p>
+  {{ else }}<p class="lede">{{ len .Pages }} post{{ if ne (len .Pages) 1 }}s{{ end }}</p>{{ end }}
 </section>
-{{end}}
+{{ if eq .Kind "taxonomy" }}
+  <div class="terms">
+    {{ range .Data.Terms.Alphabetical }}<a class="tag" href="{{ .Page.RelPermalink }}">{{ lower .Page.Title }}<small>{{ .Count }}</small></a>{{ end }}
+  </div>
+{{ else }}
+  <div class="list">
+    {{ range .Pages }}{{ partial "post-card.html" . }}{{ end }}
+  </div>
+  <p class="all"></p>
+{{ end }}
+{{ end }}

@@ -1,0 +1,6 @@
+<article class="card">
+  <p class="meta"><time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Jan 2, 2006" }}</time> · {{ .ReadingTime }} min read</p>
+  <h3><a href="{{ .RelPermalink }}">{{ .Title }}</a></h3>
+  <p class="desc">{{ if and .Description (ne .Description .Title) }}{{ .Description }}{{ else }}{{ .Summary | plainify | truncate 180 }}{{ end }}</p>
+  {{ .Scratch.Set "taglimit" 4 }}{{ partial "tags.html" . }}{{ .Scratch.Delete "taglimit" }}
+</article>

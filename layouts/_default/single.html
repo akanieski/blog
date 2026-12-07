@@ -1,58 +1,47 @@
-{{define "main"}}
-<section class="col-lg-4 text-monospace sticky-top-lg" style="float:right;">
-	{{- partial "hero.html" . -}}
-	{{ if .Site.Params.search.enabled }}
-		<hr/>
-        {{partial "search.html" .}}
-	{{end}}
-	<hr>
-	<div class="container mt-3 text-center d-none d-md-block">
-		{{ range site.Taxonomies.tags }}
-			<a href="{{ .Page.Permalink}}" class="badge badge-light">{{ .Page.Title }}</a>
-		{{ end }}
-	</div>
-	<hr class="d-none d-md-block">
-	<small class="d-none d-md-block">Disclaimer: The opinions expressed herein are my own personal opinions and do not represent my employer’s view in any way.</small>
+{{ define "main" }}
+<article class="entry">
+  <header class="entry-head">
+    {{ if eq .Section "post" }}{{ partial "tags.html" . }}{{ end }}
+    <h1>{{ .Title }}</h1>
+    {{ if eq .Section "post" }}
+    {{ if and .Description (ne .Description .Title) }}<p class="dek">{{ .Description }}</p>{{ end }}
+    <div class="byline">
+      <img class="avatar" src="{{ .Site.Params.hero.img | relURL }}" alt="" width="44" height="44">
+      <div><span class="who">{{ .Site.Title }}</span>
+        <p class="meta"><time datetime="{{ .PublishDate.Format "2006-01-02" }}">{{ .PublishDate.Format "January 2, 2006" }}</time> · {{ .ReadingTime }} min read</p></div>
+    </div>
+    {{ end }}
+  </header>
+  <div class="prose">
+    {{ .Content }}
+  </div>
+  {{ if eq .Section "post" }}
+  <footer class="entry-foot">
+    {{ partial "tags.html" . }}
+    <div class="share">Share:
+      <a href="mailto:?subject={{ .Title | urlquery }}&body={{ .Permalink | urlquery }}">Email</a>
+      <a href="https://www.linkedin.com/sharing/share-offsite/?url={{ .Permalink | urlquery }}">LinkedIn</a>
+    </div>
+    <div class="authorbox">
+      <img class="avatar-lg" src="{{ .Site.Params.hero.img | relURL }}" alt="" width="72" height="72" loading="lazy">
+      <div><h2 class="pname">{{ .Site.Title }}</h2>
+        <p>{{ .Site.Params.about }}, {{ lower .Site.Params.about2 }}, {{ lower .Site.Params.about3 }}.</p>
+        {{ partial "links.html" . }}</div>
+    </div>
+    <p class="disc">Disclaimer: The opinions expressed herein are my own personal opinions and do not represent my employer’s view in any way.</p>
+    {{ partial "customDisqus.html" . }}
+  </footer>
+  {{ end }}
+</article>
+{{ if eq .Section "post" }}
+{{ $more := slice }}
+{{ with .NextInSection }}{{ $more = $more | append . }}{{ end }}
+{{ with .PrevInSection }}{{ $more = $more | append . }}{{ end }}
+{{ with $more }}
+<section class="more">
+  <h2 class="sec">Keep reading</h2>
+  <div class="list">{{ range . }}{{ partial "post-card.html" . }}{{ end }}</div>
 </section>
-{{ if eq .Section "post"}}
-	<section class="col-lg-8 text-justified mt-3 card" style="padding: 25px; margin-bottom: 60px; border: 0px;">
-	  <h2 class="font-weight-bold">{{.Title}}</h2>
-	  <small class="text-secondary mb-3">Posted on {{ .PublishDate.Format "January 2, 2006" }} | {{.ReadingTime}} minute read</small>
-	  <div class=" mt-2">
-		  {{ .Content }}
-	  </div>
-	  <div>Share via
-	  <a title='email' href='mailto:?subject={{.Title}}&body={{.Permalink}}'><button class='btn btn-sm btn-light'>{{ ":email:" | emojify }}</button></a>
-	  <!--<a title='twitter'><button class='btn btn-light btn-sm'>{{":bird:" | emojify }}</button></a>
-	  </div>-->
-	  <br><br>
-	  <code>Tags:
-	  {{- range .Params.tags -}}
-	      <span class='badge badge-dark'><a class='text-white' href='{{ "tags/" | absURL }}{{ . | lower }}'>{{ . }}</a></span>
-	  {{ end }}
-	  </code>
-	  <br>
-	  <br>
-	  <p>
-	  <br>
-		  <small>Disclaimer: The opinions expressed herein are my own personal opinions and do not represent my employer’s view in any way.</small>
-	  </p>
-	  <hr>
-	  <br>
-		{{ partial "customDisqus.html" . }}
-
-		
-	</section>
-
-{{else}}
-	<section class="text-justified ml-4 mr-4" style="margin-bottom: 60px;">
-	  <h2 class="text-center mb-4 ">{{.Title}}</h2>
-	    <div class="">
-			{{ .Content }}
-		</div>
-	</section>
-{{end}}
-{{ if .Site.Params.search.enabled}}
-    {{partial "search.html" .}}
-{{end}}
-{{end}}
+{{ end }}
+{{ end }}
+{{ end }}

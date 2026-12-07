@@ -1,10 +1,12 @@
-<footer>
-  <div class="container-fluid bg-dark text-white text-monospace text-center mt-2">
-    <small>{{.Site.Copyright | safeHTML }}</small><br>
+<footer class="site-foot">
+  <div class="wrap">
+    <span>Copyright © 2015–{{ now.Year }}, {{ .Site.Title }}; all rights reserved.</span>
+    <span class="flinks">
+      {{ with .Site.Params.github }}<a href="{{ . }}">GitHub</a>{{ end }}
+      {{ with .Site.Params.linkedIn }}<a href="{{ . }}">LinkedIn</a>{{ end }}
+      {{ with .Site.Params.email }}<a href="mailto:{{ . }}">Email</a>{{ end }}
+      <a href="{{ "index.xml" | relURL }}">RSS</a>
+    </span>
   </div>
-  {{ if .Site.Params.analytics }}
-    {{ template "_internal/google_analytics.html" . }}  
-{{ end }}
+  {{ if .Site.Params.analytics }}{{ template "_internal/google_analytics.html" . }}{{ end }}
 </footer>
-<div>
-</div>
