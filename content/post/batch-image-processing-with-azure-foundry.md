@@ -50,27 +50,31 @@ The queue absorbs a burst. It does not remove the need to plan for how long that
 
 ## Getting started
 
-The example follows the implementation on the repository's [`akanieski-azure-deployment` branch](https://github.com/akanieski/ai-batch-image-api/tree/akanieski-azure-deployment).
+The example follows the repository's [Entra-enabled implementation](https://github.com/akanieski/ai-batch-image-api/tree/c4263a7e729e4e48298beacbf841eea831d4906f). Use that version rather than the earlier shared-key example.
 
 The API routes jobs through configured model aliases. The reference configuration includes `flash` for the MAI image provider and `sunburst` for the GPT image provider. The caller chooses an alias; the worker handles the endpoint and request format for that deployment.
 
-If you already have Foundry models, the [configuration and Bicep templates](https://github.com/akanieski/ai-batch-image-api/tree/akanieski-azure-deployment/infra) show how the aliases map to providers and deployment names. The supplied deployment script provisions a complete reference environment, including model deployments. Adapt that wiring if you want to reuse existing resources rather than create another set.
+If you already have Foundry models, the [configuration and Bicep templates](https://github.com/akanieski/ai-batch-image-api/tree/c4263a7e729e4e48298beacbf841eea831d4906f/infra) show how the aliases map to providers and deployment names. The supplied deployment script provisions a complete reference environment, including model deployments. Adapt that wiring if you want to reuse existing resources rather than create another set.
 
 For the reference deployment you will need Azure CLI 2.60 or later, PowerShell 7 or later, resource deployment and role-assignment permissions, and model access and quota in your chosen region.
 
-From a checkout of the branch, run the following in PowerShell, replacing the subscription placeholder:
+First configure the API and receiver registrations and permissions described below. Deploy the receiver before enabling its callback mapping. Then, from a checkout of that version, run the following in PowerShell, replacing the placeholders:
 
 ```powershell
 az login
 
-$env:IMAGE_BATCH_API_KEY = [guid]::NewGuid().ToString()
 $env:IMAGE_CALLBACK_SECRET = [guid]::NewGuid().ToString()
 
 .\infra\deploy.ps1 `
     -Subscription "<subscription-id>" `
     -ResourceGroup "rg-imgbatch-demo" `
     -Location "swedencentral" `
-    -ApiKey $env:IMAGE_BATCH_API_KEY `
+    -EntraTenantId "<tenant-id>" `
+    -EntraAudience "<batch-api-app-client-id>" `
+    -EntraAllowedUserIds @("<authorized-user-object-id>") `
+    -CallbackOAuthTargets @{
+        "https://<your-callback-host>/callbacks/images" = "api://<receiver-app-client-id>"
+    } `
     -CallbackSigningSecret $env:IMAGE_CALLBACK_SECRET
 ```
 
@@ -78,9 +82,15 @@ The script creates the supporting infrastructure, builds the API and worker imag
 
 The reference configuration uses `swedencentral`. Check [current model and region availability](https://learn.microsoft.com/azure/foundry/foundry-models/concepts/models-sold-directly-by-azure-region-availability) rather than assuming every subscription has access to the same deployments.
 
-The API and worker use managed identities for Storage access, and the worker uses its managed identity to call Foundry. The templates disable Storage shared-key authentication and Foundry local-key authentication. The shared API key above protects callers' access to this batch service; it is not a Foundry key.
+The API and worker use managed identities for Storage access, and the worker uses its managed identity to call Foundry. The templates disable Storage shared-key authentication and Foundry local-key authentication.
 
-**Do not omit `-ApiKey` on an exposed deployment.** An empty key disables the application's key check. Keep the callback-signing secret separate from the caller API key, and provide that same signing secret to your callback receiver through its secret configuration.
+The REST API uses **Microsoft Entra access tokens**, not a shared API key. Configure a single-tenant API registration with v2 access tokens, the delegated `Batch.Access` scope, and the `Batch.Submit` application role. The repository's [Entra configuration helper](https://github.com/akanieski/ai-batch-image-api/blob/c4263a7e729e4e48298beacbf841eea831d4906f/infra/configure-entra.ps1) and [deployment instructions](https://github.com/akanieski/ai-batch-image-api/blob/c4263a7e729e4e48298beacbf841eea831d4906f/README.md#entra-authorization-and-migration) cover that setup; the placeholders above are its resulting tenant, API client ID, and permitted user object IDs.
+
+Local user calls require both `Batch.Access` and an explicitly allowed user ID. Workload calls require an app-only token with the `Batch.Submit` role assigned to the caller's managed identity. This is an Entra application-role assignment, not a Storage or Azure resource RBAC assignment. Grant the appropriate delegated permission/consent to your local development client as well.
+
+The callback receiver has its own single-tenant v2 Entra resource registration and `Callback.Deliver` application role. Include the `idtyp` optional access-token claim so app-only tokens identify themselves as `app`. Assign the role to the worker's managed identity, then configure the exact HTTPS callback URL and receiver audience in `-CallbackOAuthTargets`. The worker requests a token only for that fixed mapping; it never sends bearer tokens to arbitrary caller-supplied webhook URLs. The receiver below additionally checks the worker's object ID. This receiver registration, deployment, and role assignment are setup steps for your environment, not resources automatically created by the batch deployment script.
+
+Keep the HMAC signing secret in secret configuration on both sender and receiver. It signs the raw callback body alongside Entra authentication; it is not a replacement for Entra. Unlisted external webhook destinations can still use HMAC interoperability, but they do not receive a managed-identity bearer token and cannot call this Entra-protected receiver.
 
 ## Receiving the results
 
@@ -132,9 +142,9 @@ A standard general-purpose v2 storage account is a cost-conscious fit here: stor
 
 Before starting the receiver, provision a private blob container named `image-callbacks` and a table named `imagecallbacks`. These are receiver resources, separate from the service's existing containers and job table. Give the receiver's managed identity **Storage Blob Data Contributor** on the container and **Storage Table Data Contributor** on the table (or the account where appropriately scoped). Creating resources and assigning these roles requires deployment permissions beyond the receiver's runtime access.
 
-Below is a small FastAPI receiver. It verifies the signature and timestamp, saves the body as an immutable blob, and then atomically inserts the inbox record. The `(batch_id, item_id)` key deduplicates delivery across replicas and restarts.
+Below is a small FastAPI receiver. It verifies the Entra token and authorized worker, checks the body signature and timestamp, saves the body as an immutable blob, and then atomically inserts the inbox record. The `(batch_id, item_id)` key deduplicates delivery across replicas and restarts.
 
-Save this as `receiver.py`:
+Save this as `src/api/receiver.py` in a checkout of the Entra-enabled example. It reuses the repository's `src/api/auth.py` token verifier instead of implementing another JWT validator. Deploy the receiver separately from the batch API, with its own audience and identity.
 
 ```python
 import hashlib
@@ -144,12 +154,14 @@ import re
 import time
 from contextlib import asynccontextmanager
 
+import httpx
 from azure.core.exceptions import ResourceExistsError
 from azure.data.tables.aio import TableClient
 from azure.identity.aio import DefaultAzureCredential
 from azure.storage.blob import ContentSettings
 from azure.storage.blob.aio import BlobServiceClient
 from fastapi import FastAPI, Header, HTTPException, Request, Response
+from auth import Authenticator
 
 secret = os.environ["IMAGE_CALLBACK_SECRET"].encode("utf-8")
 if not secret:
@@ -157,11 +169,15 @@ if not secret:
 account = os.environ["CALLBACK_STORAGE_ACCOUNT"]
 container = os.environ.get("CALLBACK_CONTAINER", "image-callbacks")
 table_name = os.environ.get("CALLBACK_TABLE", "imagecallbacks")
+worker_oid = os.environ["CALLBACK_WORKER_OBJECT_ID"]
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    verifier = Authenticator()
+    verifier.validate_config()
     async with (
+        httpx.AsyncClient(timeout=10) as http,
         DefaultAzureCredential(
             managed_identity_client_id=os.environ.get("AZURE_CLIENT_ID")
         ) as credential,
@@ -173,6 +189,8 @@ async def lifespan(app: FastAPI):
             table_name=table_name, credential=credential,
         ) as table,
     ):
+        verifier.http = http
+        app.state.verifier = verifier
         app.state.blobs = blobs
         app.state.table = table
         yield
@@ -212,7 +230,21 @@ async def receive_image(
     x_item_id: str = Header(),
     x_image_status: str = Header(),
     x_custom_id: str | None = Header(default=None),
+    authorization: str = Header(),
 ):
+    if not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Bearer token required")
+    claims = await request.app.state.verifier.verify_token(authorization[7:])
+    roles = claims.get("roles")
+    if (
+        claims.get("idtyp") != "app"
+        or claims.get("scp")
+        or not isinstance(roles, list)
+        or "Callback.Deliver" not in roles
+        or claims["oid"] != worker_oid
+    ):
+        raise HTTPException(403, "Worker is not authorized")
+
     raw = await request.body()
     verify_signature(x_signature, raw)
     if x_image_status not in {"succeeded", "failed"}:
@@ -256,16 +288,22 @@ async def receive_image(
 Install the receiver dependencies and start it with:
 
 ```powershell
-python -m pip install fastapi uvicorn httpx aiohttp azure-identity azure-data-tables azure-storage-blob
+python -m pip install fastapi uvicorn httpx aiohttp azure-identity azure-data-tables azure-storage-blob "PyJWT[crypto]>=2.10,<3"
+$env:AUTH_MODE = "entra"
+$env:ENTRA_TENANT_ID = "<tenant-id>"
+$env:ENTRA_AUDIENCE = "<receiver-app-client-id>"
+$env:CALLBACK_WORKER_OBJECT_ID = "<worker-managed-identity-object-id>"
 $env:CALLBACK_STORAGE_ACCOUNT = "<storage-account-name>"
 $env:CALLBACK_CONTAINER = "image-callbacks"
 $env:CALLBACK_TABLE = "imagecallbacks"
 # For a user-assigned managed identity in Azure:
 # $env:AZURE_CLIENT_ID = "<receiver-managed-identity-client-id>"
-python -m uvicorn receiver:app --host 127.0.0.1 --port 8000
+python -m uvicorn receiver:app --app-dir src/api --host 127.0.0.1 --port 8000
 ```
 
-Set `IMAGE_CALLBACK_SECRET` to the same secret used by the sender, through your receiver's secret configuration. Locally, `az login` supplies credentials; that identity needs the same Storage data roles. In Azure, enable the receiver's managed identity and configure `AZURE_CLIENT_ID` if using a user-assigned identity. No storage connection string or account key is needed.
+Set `IMAGE_CALLBACK_SECRET` to the same secret used by the sender, through your receiver's secret configuration. The verifier checks the signed token's issuer, tenant, audience, lifetime, and signing key before the receiver applies its app-role and worker-ID policy. It does not trust identity headers supplied by the caller.
+
+Locally, `az login` supplies credentials for the receiver's outbound Storage calls; that identity needs the same Storage data roles. In Azure, enable the receiver's managed identity and configure `AZURE_CLIENT_ID` if using a user-assigned identity. No storage connection string or account key is needed. The worker's separate identity needs the receiver's `Callback.Deliver` role; the receiver's Storage roles do not grant inbound callback access.
 
 The local address is useful for development, but the deployed worker cannot call your workstation's localhost. Host the receiver behind a reachable HTTPS endpoint. Its inbox now survives container recycle and scale-to-zero because both the body and record live in Azure Storage, not the container filesystem.
 
@@ -275,7 +313,7 @@ This is not a cross-service transaction. Keep inbox blobs immutable, and retain 
 
 The five-minute timestamp window is a receiver policy to limit replay; keep its clock synchronized. Each delivery attempt gets a fresh signature. The inbox key handles duplicate deliveries within that window.
 
-**One important limitation:** the current signature covers the timestamp and body, not the correlation headers. Do not treat those headers as independently authenticated routing instructions. Keep the receiver private to trusted senders where possible, validate correlation against expected work, and extend the signed contract if your trust model requires cryptographically bound identifiers.
+**One important limitation:** the HMAC signature covers the timestamp and body, not the correlation headers. Entra restricts who can call this receiver, but it does not bind those headers to the body either. Validate correlation against expected work, and extend the signed contract if your trust model requires cryptographically bound identifiers.
 
 After acceptance, a separate application task can discover inbox records in the table, download their `PayloadBlob` from the configured container, and decode `data[0].b64_json` for successful images or handle `error` for failures. Keeping that work outside the HTTP handler lets the endpoint acknowledge promptly. For downstream business actions, use an inbox/outbox or another idempotent processing strategy; deduplicating receipt alone does not make every later action exactly once.
 
@@ -290,7 +328,13 @@ $env:IMAGE_BATCH_URL = "https://<your-api-app>.azurecontainerapps.io"
 $env:IMAGE_CALLBACK_URL = "https://<your-callback-host>/callbacks/images"
 ```
 
-The following Python script sends the images as base64 strings. Use the same `IMAGE_BATCH_API_KEY` value that was supplied during deployment.
+Set the API's token scope separately from the receiver's audience:
+
+```powershell
+$env:IMAGE_BATCH_SCOPE = "api://<batch-api-app-client-id>/.default"
+```
+
+The following Python script sends the images as base64 strings. `DefaultAzureCredential` uses your signed-in Azure CLI identity for local development and the application's managed identity in Azure. Give that workload identity the API's `Batch.Submit` application role; if it uses a user-assigned identity, configure its client ID through `AZURE_CLIENT_ID`.
 
 ```python
 import base64
@@ -299,6 +343,7 @@ import os
 from pathlib import Path
 
 import httpx
+from azure.identity import DefaultAzureCredential
 
 api = os.environ["IMAGE_BATCH_URL"].rstrip("/")
 callback_url = os.environ["IMAGE_CALLBACK_URL"]
@@ -319,12 +364,14 @@ for custom_id, filename in (
         ],
     })
 
-with httpx.Client(
+with DefaultAzureCredential() as credential, httpx.Client(
     base_url=api,
-    headers={"Authorization": "Bearer " + os.environ["IMAGE_BATCH_API_KEY"]},
     timeout=120,
 ) as client:
-    response = client.post("/v1/batches", json={
+    token = credential.get_token(os.environ["IMAGE_BATCH_SCOPE"])
+    response = client.post("/v1/batches", headers={
+        "Authorization": "Bearer " + token.token,
+    }, json={
         "model": "flash",
         "operation": "edit",
         "callback_url": callback_url,
@@ -362,6 +409,7 @@ import os
 from pathlib import Path
 
 import httpx
+from azure.identity import DefaultAzureCredential
 
 submitted = json.loads(
     Path("submitted-image-batch.json").read_text(encoding="utf-8")
@@ -370,12 +418,14 @@ batch_id = submitted["batch_id"]
 output = Path("edited-images")
 output.mkdir(exist_ok=True)
 
-with httpx.Client(
+with DefaultAzureCredential() as credential, httpx.Client(
     base_url=os.environ["IMAGE_BATCH_URL"].rstrip("/"),
-    headers={"Authorization": "Bearer " + os.environ["IMAGE_BATCH_API_KEY"]},
     timeout=120,
 ) as client:
-    response = client.get(f"/v1/batches/{batch_id}")
+    token = credential.get_token(os.environ["IMAGE_BATCH_SCOPE"])
+    response = client.get(f"/v1/batches/{batch_id}", headers={
+        "Authorization": "Bearer " + token.token,
+    })
     response.raise_for_status()
     status = response.json()
     print(status["status"], status["counts"])
@@ -391,7 +441,12 @@ with httpx.Client(
             if not isinstance(item_id, str) or not item_id.isascii() or not item_id.isdigit():
                 raise RuntimeError("Unexpected item ID")
             image = client.get(
-                f"/v1/batches/{batch_id}/items/{item_id}/result"
+                f"/v1/batches/{batch_id}/items/{item_id}/result",
+                headers={
+                    "Authorization": "Bearer " + credential.get_token(
+                        os.environ["IMAGE_BATCH_SCOPE"]
+                    ).token,
+                },
             )
             image.raise_for_status()
             (output / f"{item_id}.png").write_bytes(image.content)
@@ -419,7 +474,7 @@ The blob lifecycle deletes inputs and outputs after seven days; Table status rec
 
 The supplied deployment is a useful starting point, not a complete multi-tenant service.
 
-Add identity-based caller authorization, per-caller access boundaries, request-size controls, and spending limits. A shared key alone does not isolate one caller's images from another's.
+Entra authentication and the API's scope/app-role checks control who can call the service; they do not implement per-caller ownership of individual batches. Add those access boundaries, request-size controls, and spending limits before sharing the service across tenants or unrelated callers.
 
 Callback destinations need particular attention. The current URL check requires HTTPS by default, but it does not prevent calls to private or link-local addresses. Use approved callback destinations and network controls rather than letting untrusted callers supply arbitrary URLs. The worker does not follow redirects, but that is not sufficient protection on its own.
 
@@ -435,4 +490,4 @@ With a small API, durable storage, and queue-driven workers, we can submit image
 
 The application no longer needs to keep a request open while an image is generated. It needs a durable place to accept the result, a way to correlate it with the original request, and sensible handling for the cases where delivery happens more than once.
 
-You can find the implementation, deployment templates, and configuration details in the [project repository](https://github.com/akanieski/ai-batch-image-api/tree/akanieski-azure-deployment).
+You can find the implementation, deployment templates, and configuration details in the [project repository](https://github.com/akanieski/ai-batch-image-api/tree/c4263a7e729e4e48298beacbf841eea831d4906f).
