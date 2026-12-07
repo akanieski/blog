@@ -1,0 +1,30 @@
+{{- $posts := where .Site.RegularPages "Section" "post" -}}
+{{- $current := . -}}
+<aside class="side" aria-label="About the author and topics">
+  <div class="profile">
+    {{ if .Site.Params.hero.enabled }}<img class="avatar-lg" src="{{ .Site.Params.hero.img | relURL }}" alt="{{ .Site.Title }}" width="64" height="64" loading="lazy">{{ end }}
+    <h2 class="pname">{{ .Site.Title }}</h2>
+    <p class="roles">{{ .Site.Params.about }} · {{ .Site.Params.about2 }} · {{ .Site.Params.about3 }}</p>
+    {{ partial "links.html" . }}
+  </div>
+  {{ if not .IsHome }}
+  <div class="morelist">
+    <h2 class="sec">{{ if .IsPage }}More posts{{ else }}Recent posts{{ end }}</h2>
+    <ul>
+      {{ range first 8 $posts }}
+      <li{{ if eq .Permalink $current.Permalink }} class="on"{{ end }}><a href="{{ .RelPermalink }}">{{ .Title }}</a><time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "Jan 2, 2006" }}</time></li>
+      {{ end }}
+    </ul>
+  </div>
+  {{ end }}
+  {{ with .Site.Taxonomies.tags }}
+  <div class="topics">
+    <h2 class="sec">Topics</h2>
+    <div class="tags">
+      {{ range first 12 .ByCount }}<a class="tag" href="{{ .Page.RelPermalink }}">{{ lower .Page.Title }}<small>{{ .Count }}</small></a>{{ end }}
+      <a class="tag" href="{{ "tags/" | relURL }}">All topics</a>
+    </div>
+  </div>
+  {{ end }}
+  <p class="disc">The opinions expressed herein are my own personal opinions and do not represent my employer’s view in any way.</p>
+</aside>

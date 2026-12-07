@@ -1,0 +1,2 @@
+{{- $limit := .Scratch.Get "taglimit" | default 99 -}}
+{{ with .GetTerms "tags" }}<div class="tags">{{ range first $limit . }}<a class="tag" href="{{ .RelPermalink }}">{{ lower .LinkTitle }}</a>{{ end }}</div>{{ end }}

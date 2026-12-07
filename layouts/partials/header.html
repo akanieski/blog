@@ -1,12 +1,22 @@
 <head>
 	<meta charset="utf-8">
-	<meta name="description" content='{{ .Site.Params.metadesc }}'>
-	<meta name="keywords" content='{{ .Site.Params.metakeys }}'>
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
+	{{- $desc := .Description | default .Site.Params.metadesc | default (printf "%s: %s" .Site.Title .Site.Params.about) }}
+	<meta name="description" content="{{ $desc }}">
+	{{- with .Site.Params.metakeys }}<meta name="keywords" content="{{ . }}">{{ end }}
 	{{ hugo.Generator }}
-	<link rel="stylesheet" type="text/css" href='{{ "css/bootstrap.min.css" | absURL }}'>
-	<title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }}{{ end }}</title>
-	<link rel="stylesheet" href="/site.css"></link>
+	<title>{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }} | {{ .Site.Title }}{{ end }}</title>
+	<meta property="og:title" content="{{ if .IsHome }}{{ .Site.Title }}{{ else }}{{ .Title }}{{ end }}">
+	<meta property="og:description" content="{{ $desc }}">
+	<meta property="og:type" content="{{ if .IsPage }}article{{ else }}website{{ end }}">
+	<meta property="og:url" content="{{ .Permalink }}">
+	<meta name="theme-color" content="#0d9488">
+	<link rel="preconnect" href="https://fonts.googleapis.com">
+	<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+	<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+	<link rel="stylesheet" href="{{ "css/docs.css" | relURL }}">
+	<link rel="stylesheet" href="{{ "site.css" | relURL }}">
+	{{ with .OutputFormats.Get "rss" }}<link rel="alternate" type="application/rss+xml" href="{{ .RelPermalink }}" title="{{ $.Site.Title }}">{{ end }}
 	<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 	<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
 	<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">

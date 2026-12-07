@@ -1,41 +1,27 @@
-{{define "main"}}
-<section class="col-lg-4 text-monospace sticky-top-lg" style="float:right;">
-	{{- partial "hero.html" . -}}
-	{{ if .Site.Params.search.enabled }}
-		<hr/>
-        {{partial "search.html" .}}
-	{{end}}
-	<hr>
-	<div class="container mt-3 text-center d-none d-md-block">
-		{{ range site.Taxonomies.tags }}
-			<a href="{{ .Page.Permalink}}" class="badge badge-light">{{ .Page.Title }}</a>
-		{{ end }}
-	</div>
-	<hr class="d-none d-md-block">
-	<small class="d-none d-md-block">Disclaimer: The opinions expressed herein are my own personal opinions and do not represent my employer’s view in any way.</small>
+{{ define "main" }}
+{{- $posts := where .Site.RegularPages "Section" "post" -}}
+<section class="intro">
+  <h1>{{ .Site.Title }} <span>/ Blog</span></h1>
+  <p class="lede">{{ .Site.Params.about }}, {{ lower .Site.Params.about2 }}, {{ lower .Site.Params.about3 }}. Notes from the field on Azure DevOps, pipelines, security and agentic AI.</p>
 </section>
-<section id="posts" class="col-lg-8 mt-4">
-	<div>
-		{{range first 6 .Site.RegularPages }}
-			{{if eq .Section "post"}}
-				<div class="card post">
-					<div class="card-body">
-					  <h3 class="font-weight-bold card-title"><a href="{{.Permalink}}">{{.Title}}</a></h3>
-					  <h6 class=" card-subtitle mb-2 text-muted">{{ .PublishDate.Format "January 2, 2006" }}</h6>
-					  <!--<small class="card-text">{{.Summary}}</small> -->
-					  {{ .Content }}
-					  <br><br>
-					  <hr/>
-					</div>
-			  </div>
-			{{end}}
-		{{end}}
-		</div>
+{{ with index $posts 0 }}
+<section class="featured">
+  <p class="label">Latest post</p>
+  <article class="feature">
+    {{ partial "tags.html" . }}
+    <h2><a href="{{ .RelPermalink }}">{{ .Title }}</a></h2>
+    <p class="desc">{{ with .Description }}{{ . }}{{ else }}{{ .Summary | plainify | truncate 200 }}{{ end }}</p>
+    <p class="meta"><time datetime="{{ .Date.Format "2006-01-02" }}">{{ .Date.Format "January 2, 2006" }}</time> · {{ .ReadingTime }} min read</p>
+    <a class="readmore" href="{{ .RelPermalink }}">Read the post →</a>
+  </article>
 </section>
-<section class="container text-center mt-2" style="margin-bottom: 40px">
-	<!--<a href='https://stallman.org/facebook.html' target="_blank">
-		<img  class="img-responsive" src='{{ "img/no-facebook.png" | absURL }}' width="200px" alt="I'm Not On Faceboook">
-	</a>-->
+{{ end }}
+<section class="posts">
+  <h2 class="sec">Recent posts</h2>
+  <div class="list">
+    {{ range first 6 (after 1 $posts) }}{{ partial "post-card.html" . }}{{ end }}
+  </div>
+  <a class="all" href="{{ "post/" | relURL }}">All {{ len $posts }} posts →</a>
 </section>
 
 <!-- Global site tag (gtag.js) - Google Analytics -->
@@ -44,10 +30,6 @@
   window.dataLayer = window.dataLayer || [];
   function gtag(){dataLayer.push(arguments);}
   gtag('js', new Date());
-
   gtag('config', 'UA-173461022-1');
 </script>
-
-
-{{end}}
-
+{{ end }}
