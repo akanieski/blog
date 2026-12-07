@@ -14,6 +14,7 @@ enabled = true
 img = "profile.jpeg"
 
 [params]  
+tagline = "Adventures in Software Engineering"
 about = "Software Architect"
 about2 = "Passionate Programmer"
 about3 = "Loving Husband & Father of Three"
